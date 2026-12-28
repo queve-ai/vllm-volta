@@ -1,0 +1,60 @@
+# Builds the image and pushes it to Docker Hub. Run by hand (Actions > image > Run workflow).
+# Needs two repository secrets: DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (an access token with write access to the
+# repository of the image). Actions are pinned by commit.
+name: image
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the image (for example 1.6.1). Pushing an existing tag moves it.
+        required: true
+        default: "1.6.1"
+      target:
+        description: Dockerfile target (default, or runtime, without the CUDA compiler)
+        required: true
+        default: default
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: queveai/vllm-volta
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      # The image is about 18 GB unpacked: make room on the runner.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          sudo docker image prune --all --force
+          df -h /
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: ${{ inputs.target }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ env.IMAGE }}:${{ inputs.tag }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+      - name: Digest
+        run: |
+          echo "${{ env.IMAGE }}:${{ inputs.tag }}@${{ steps.build.outputs.digest }}" | tee -a "$GITHUB_STEP_SUMMARY"
+          df -h /
