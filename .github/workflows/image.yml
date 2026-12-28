@@ -10,10 +10,6 @@ on:
         description: Tag of the image (for example 1.6.1). Pushing an existing tag moves it.
         required: true
         default: "1.6.1"
-      target:
-        description: Dockerfile target (default, or runtime, without the CUDA compiler)
-        required: true
-        default: default
 
 permissions:
   contents: read
@@ -47,7 +43,6 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          target: ${{ inputs.target }}
           platforms: linux/amd64
           push: true
           provenance: false

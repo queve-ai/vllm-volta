@@ -33,7 +33,8 @@ tested on V100S GPUs. Main pieces: Python 3.12, PyTorch 2.10.0 for CUDA 12.8, Tr
 
 Differences from the upstream Dockerfile: official mirrors instead of mirrors in China; `vllm serve` as the
 entrypoint instead of its `serve.sh` (pass every option yourself); no `VOLUME` (it left an anonymous volume at
-every start) and no `HEALTHCHECK` (define yours); usage statistics off (`VLLM_NO_USAGE_STATS=1`).
+every start) and no `HEALTHCHECK` (define yours); usage statistics off (`VLLM_NO_USAGE_STATS=1`); and no CUDA
+compiler (below).
 
 ## Use
 
@@ -59,8 +60,8 @@ docker run -d --gpus '"device=0,1"' --ipc=host --ulimit memlock=-1 --shm-size 8g
 
 In [queve-nano](https://github.com/queve-ai/queve-nano), pass the image with `--image queveai/vllm-volta:1.6.1`
 (by digest, better) and the options of the model with `--args`. The tested commands for each model are in its
-[tested models](https://github.com/queve-ai/queve-nano/blob/main/docs/product/administrators/tested-models.md)
-("GPUs of 32 GB, Volta").
+[language models](https://github.com/queve-ai/queve-nano/blob/main/docs/product/administrators/language-models.md)
+("V100S, 32 GB").
 
 ### Known problems of the engine, and how to avoid them
 
@@ -92,19 +93,22 @@ with the two models that its guide recommends: Qwen3.6 35B NVFP4 on one GPU and 
 |---|---|---|
 | Chat, tool calls, reasoning (asked for and by default), a fact at the start of 18,000 tokens | Pass | Pass |
 | Images | — (started text-only, as in the guide) | Pass |
-| Priority: urgent requests (priority 0) in front of 32 queued normal ones (priority 10) | First token 0.25 s instead of 1.96 s | 9.7–11.7 s instead of 45–47 s |
+| Priority: urgent requests (priority 0) in front of 32 queued normal ones (priority 10) | First token 0.24–0.25 s instead of 2.03 s | 9.6–11.5 s instead of 44–47 s |
 | 22 requests of 45,000 tokens, normal and urgent: errors, incomplete answers, fact found | 0, 0, 22 of 22 | 0, 0, 22 of 22 |
-| Reading speed (prefill), one request, 6,000 / 24,000 / 72,000 tokens | 2,750 / 971 / 358 tokens/s | 4,750 / 5,040 / 4,965 tokens/s |
-| Writing speed, one request | 122 tokens/s | 120 tokens/s |
-| Start until healthy (first start, compiling) | 191 s | 483 s |
+| Reading speed (prefill), one request, 6,000 / 24,000 / 72,000 tokens | 2,750 / 971 / 358 tokens/s | 4,780 / 5,030 / 4,970 tokens/s |
+| Writing speed, one request | 122 tokens/s | 118 tokens/s |
+| Start until healthy (first start, compiling) | 190–280 s | 370–600 s |
 
 <!-- LONG TEST: 8 hours with chat and agents, filled in after it -->
 
 ### Without the CUDA compiler
 
-The target `runtime` (`docker build --target runtime`) is the same image without `cuda-nvcc` (0.5 GB less). It passed
-the same checks, but the engine then uses a prebuilt kernel for the prefill of the GDN layers instead of compiling
-the TileLang one, and Qwen4 reads 16–18 % slower (4,080 / 4,285 / 4,220 tokens/s); Qwen3.6, 1–7 % slower.
+Unlike the upstream Dockerfile, the image does not install the CUDA compiler (`cuda-nvcc`, a developer tool that the
+CUDA licence does not list as redistributable). On Volta, the engine can compile its TileLang kernels with NVRTC,
+from the Python packages, instead: the image sets `VLLM_SM70_FLASHQLA_ORIGINAL_PREFILL=1` for that. Without the
+variable and without `nvcc`, the engine falls back to a prebuilt kernel for the prefill of the GDN layers, and Qwen4
+reads 16–18 % slower. With it, the speeds are those of an image with `nvcc` (with `nvcc`: Qwen4 4,750 / 5,040 /
+4,965 tokens/s; Qwen3.6 2,750 / 971 / 358).
 
 ## Licences
 

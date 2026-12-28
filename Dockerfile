@@ -9,14 +9,11 @@
 #
 # Differences from the upstream Dockerfile (1cat-vllm-1.6.1-docker.tar.gz): official mirrors, everything pinned,
 # `vllm serve` as entrypoint instead of serve.sh (pass every option yourself), no VOLUME, no HEALTHCHECK
-# (the compose file defines its own), and usage statistics off.
-#
-# Targets:
-#   default  with the CUDA 12.8 compiler (cuda-nvcc), which some kernels use when they are first compiled;
-#   runtime  the same without it (see README.md before using it).
+# (the compose file defines its own), usage statistics off, and no CUDA compiler (cuda-nvcc): on SM70 the engine
+# compiles its TileLang kernels with NVRTC from the pip packages, if VLLM_SM70_FLASHQLA_ORIGINAL_PREFILL=1 (below).
 
 # ubuntu:24.04 (24.04.5)
-FROM ubuntu@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS runtime
+FROM ubuntu@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 ARG ONECAT_VERSION=1.6.1
 ARG ONECAT_SHA256=ce17a40c620246912aabbce92dd018ce70fb99dbfb408ac8c7f8acc3260bac5e
@@ -27,6 +24,9 @@ ARG UBUNTU_SNAPSHOT=20261209T150000Z
 ENV DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONUNBUFFERED=1 \
     NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,utility \
     VLLM_NO_USAGE_STATS=1 DO_NOT_TRACK=1 CUDA_DEVICE_ORDER=PCI_BUS_ID OMP_NUM_THREADS=1
+# Without a local nvcc the engine would fall back to a prebuilt GDN prefill kernel (Qwen4 reads 16-18 % slower);
+# with this, it compiles the original TileLang one with NVRTC, as fast as with nvcc.
+ENV VLLM_SM70_FLASHQLA_ORIGINAL_PREFILL=1
 
 # gcc and g++: torch.compile and Triton compile host code at the first start. curl: health checks.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
@@ -64,15 +64,3 @@ LABEL org.opencontainers.image.title="vllm-volta" \
 EXPOSE 8000
 ENTRYPOINT ["vllm", "serve"]
 
-FROM runtime AS default
-# The CUDA 12.8 compiler and runtime headers, the toolkit of the wheel: TileLang kernels (FlashQLA GDN prefill)
-# compile with nvcc at their first use, and pip's nvidia-cuda-nvcc-cu12 ships only ptxas.
-RUN curl -fsSL -o /tmp/cuda-keyring.deb \
-      https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb \
- && echo "d2a6b11c096396d868758b86dab1823b25e14d70333f1dfa74da5ddaf6a06dba  /tmp/cuda-keyring.deb" | sha256sum -c - \
- && dpkg -i /tmp/cuda-keyring.deb && rm /tmp/cuda-keyring.deb \
- && apt-get update \
- && apt-get install -y --no-install-recommends cuda-nvcc-12-8=12.8.93-1 cuda-cudart-dev-12-8=12.8.90-1 \
- && rm -rf /var/lib/apt/lists/*
-ENV CUDA_HOME=/usr/local/cuda-12.8
-ENV PATH=$CUDA_HOME/bin:$PATH
